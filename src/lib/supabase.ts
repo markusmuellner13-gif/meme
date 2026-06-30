@@ -1,55 +1,42 @@
-import { createClient } from '@supabase/supabase-js';
+// This module now routes all DB calls through /api/scores (backed by Turso).
+// The Supabase name is kept for backwards compatibility with existing imports.
 import { LeaderboardEntry, GameMode } from '@/types';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+export const supabase = null; // not used — Turso handles DB via API routes
 
-export const supabase =
-  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-
-export async function submitScore(entry: Omit<LeaderboardEntry, 'id' | 'created_at'>): Promise<boolean> {
-  if (!supabase) return false;
+export async function submitScore(
+  entry: Omit<LeaderboardEntry, 'id' | 'created_at'>
+): Promise<boolean> {
   try {
-    const { error } = await supabase.from('scores').insert([entry]);
-    return !error;
+    const res = await fetch('/api/scores', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(entry),
+    });
+    const data = await res.json();
+    return data.ok === true;
   } catch {
     return false;
   }
 }
 
-export async function getLeaderboard(mode?: GameMode, limit = 50): Promise<LeaderboardEntry[]> {
-  if (!supabase) return [];
+export async function getLeaderboard(
+  mode?: GameMode,
+  limit = 50
+): Promise<LeaderboardEntry[]> {
   try {
-    let query = supabase
-      .from('scores')
-      .select('*')
-      .order('score', { ascending: false })
-      .limit(limit);
-
-    if (mode) query = query.eq('mode', mode);
-
-    const { data, error } = await query;
-    if (error) return [];
-    return data || [];
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (mode) params.set('mode', mode);
+    const res = await fetch(`/api/scores?${params}`);
+    const data = await res.json();
+    return data.scores || [];
   } catch {
     return [];
   }
 }
 
 export async function getDailyLeaderboard(date: string): Promise<LeaderboardEntry[]> {
-  if (!supabase) return [];
-  try {
-    const { data, error } = await supabase
-      .from('scores')
-      .select('*')
-      .eq('mode', 'daily')
-      .gte('created_at', `${date}T00:00:00`)
-      .lte('created_at', `${date}T23:59:59`)
-      .order('score', { ascending: false })
-      .limit(50);
-    if (error) return [];
-    return data || [];
-  } catch {
-    return [];
-  }
+  return getLeaderboard('daily', 50).then((entries) =>
+    entries.filter((e) => e.created_at?.startsWith(date))
+  );
 }
